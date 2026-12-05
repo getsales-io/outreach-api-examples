@@ -204,11 +204,11 @@ const ROUTES: Route[] = [
     method: "GET", service: "integrations", path: "/api/provider-catalog", operationId: "list_provider_catalog",
     answer: () => action("provider-catalog", {
       entries: [
-        { operation: "email.find", provider: "hunter", model: null, name: "Find email: Hunter", platform_key: true, price_expected: 1 },
-        { operation: "email.find", provider: "findymail", model: null, name: "Find email: Findymail", platform_key: true, price_expected: 1 },
-        { operation: "email.find", provider: "anymailfinder", model: null, name: "Find email: Anymailfinder", platform_key: false, price_expected: 1 },
-        { operation: "email.verify", provider: "emaillistverify", model: null, name: "Verify email: EmailListVerify", platform_key: true, price_expected: 0.1 },
-        { operation: "llm.generate", provider: "anthropic", model: "claude-sonnet-4-5", name: "Generate: Claude Sonnet", platform_key: true, price_expected: 0.4 },
+        { operation: "email.find", provider: "hunter", model: null, name: "Find email: Hunter", platform_key: true, price_usd_expected: 0.05 },
+        { operation: "email.find", provider: "findymail", model: null, name: "Find email: Findymail", platform_key: true, price_usd_expected: 0.05 },
+        { operation: "email.find", provider: "anymailfinder", model: null, name: "Find email: Anymailfinder", platform_key: false, price_usd_expected: 0.05 },
+        { operation: "email.verify", provider: "emaillistverify", model: null, name: "Verify email: EmailListVerify", platform_key: true, price_usd_expected: 0.005 },
+        { operation: "llm.generate", provider: "anthropic", model: "claude-sonnet-4-5", name: "Generate: Claude Sonnet", platform_key: true, price_usd_expected: 0.02 },
       ],
     }),
   },
@@ -227,30 +227,30 @@ const ROUTES: Route[] = [
   },
   {
     // One column action over a view of 40 people, 38 of them not run yet. The
-    // totals are the sums over the actions, so here they are the action's own.
-    method: "POST", service: "playtables", path: "/api/playtable-fields/estimate-credits", operationId: "estimate_credits",
-    answer: ({ body }) => action("estimate_credits", {
-      min: 0,
-      expected: 18.4,
-      max: 45.6,
-      currency: "credits",
+    // totals are the sums over the actions, so here they are the action's own,
+    // in US dollars.
+    method: "POST", service: "playtables", path: "/api/playtable-fields/estimate-cost", operationId: "estimate_cost",
+    answer: ({ body }) => action("estimate_cost", {
+      min_usd: 0,
+      expected_usd: 0.92,
+      max_usd: 2.28,
       priced_at: "2026-11-03T09:00:00Z",
       basis: { rows: { form: "scope", requested: null, matched: 40 }, rows_sampled: 0, sampled: false },
       actions: [
         {
           type: "column",
-          min: 0,
-          expected: 18.4,
-          max: 45.6,
+          min_usd: 0,
+          expected_usd: 0.92,
+          max_usd: 2.28,
           rows: 38,
-          per_row: { min: 0, expected: 0.4842, max: 1.2 },
+          per_row: { min_usd: 0, expected_usd: 0.024211, max_usd: 0.06 },
           detail: {
             field_sid: body.actions?.[0]?.field_sid ?? SIDS.field,
             rows_matched: 40,
             rows_to_run: 38,
             steps: [
-              { tool_sid: "in:hunter.email.find", price_min: 0, price_max: 1 },
-              { tool_sid: "in:findymail.email.find", price_min: 0, price_max: 1 },
+              { tool_sid: "in:hunter.email.find", price_usd_min: 0, price_usd_max: 0.05 },
+              { tool_sid: "in:findymail.email.find", price_usd_min: 0, price_usd_max: 0.05 },
             ],
           },
         },
@@ -266,14 +266,14 @@ const ROUTES: Route[] = [
       object_type: body.object_type,
       type: body.type,
       field_sids: body.field_sids,
-      max_budget: body.max_budget ?? null,
+      max_budget_usd: body.max_budget_usd ?? null,
       finished_at: null,
     }),
   },
   {
     method: "GET", service: "playtables", path: "/api/playtable-runs/{sid}", operationId: "get_playtable_run",
     answer: ({ params }) => get(
-      { sid: params.sid, team_sid: SIDS.team, max_budget: 50 },
+      { sid: params.sid, team_sid: SIDS.team, max_budget_usd: 2.5 },
       {
         progress: {
           state: "finished",
@@ -282,7 +282,7 @@ const ROUTES: Route[] = [
           processed_jobs: 38,
           failed_jobs: 0,
           cancelled_at: null,
-          spent_credits: 21,
+          spent_usd: 1.05,
         },
       },
     ),

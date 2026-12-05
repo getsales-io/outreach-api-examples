@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 06: add a waterfall enrichment column that finds work emails, price it with
-# estimate_credits, then run it with a budget.
+# estimate_cost, then run it with a budget in US dollars.
 #
 # The column's steps run in order and stop at the first address found: the
 # address the row already has (free as a step), then every email finder in
@@ -8,15 +8,16 @@
 # it wins, the row's own one too unless its email_status is already ok, and a
 # rejected address sends the chain on to the next finder.
 # Creating the column spends nothing. auto_run stays false, so the run below,
-# capped by max_budget, is the only spending. If you switch auto_run on later,
-# rows that land run outside any run's budget: daily_credit_limit on the
+# capped by max_budget_usd, is the only spending. If you switch auto_run on
+# later, rows that land run outside any run's budget: daily_limit_usd on the
 # column is the cap then.
 # The estimate prices the run before it starts, over the same rows and the
-# same cells, and answers min, expected and max in credits. Set max_budget
-# from max, never from expected: expected is the likely cost, and a budget
-# under max can stop the run before the last row (reason budget_exhausted).
+# same cells, and answers min_usd, expected_usd and max_usd in US dollars. Set
+# max_budget_usd from max_usd, never from expected_usd: expected_usd is the
+# likely cost, and a budget under max_usd can stop the run before the last row
+# (reason budget_exhausted).
 # Usage: ./06-waterfall-enrichment.sh pt_tb_XXXXXXXXXXXX        estimate only
-#        ./06-waterfall-enrichment.sh pt_tb_XXXXXXXXXXXX 120    run it, max_budget 120 credits
+#        ./06-waterfall-enrichment.sh pt_tb_XXXXXXXXXXXX 6      run it, max_budget_usd 6 US dollars
 set -euo pipefail
 source "$(dirname "$0")/_env.sh"
 need_jq
@@ -24,11 +25,12 @@ need_jq
 PLAYTABLE_SID="${1:-}"
 BUDGET="${2:-}"
 if [ -z "$PLAYTABLE_SID" ]; then
-  echo "usage: $0 <playtable_sid> [max_budget_in_credits]" >&2
+  echo "usage: $0 <playtable_sid> [max_budget_usd]" >&2
   exit 2
 fi
-if [ -n "$BUDGET" ] && ! printf '%s' "$BUDGET" | grep -Eq '^[0-9]+([.][0-9]+)?$'; then
-  echo "max_budget must be a number of credits, got: $BUDGET" >&2
+# The API takes US dollars to the millionth: at most six decimals.
+if [ -n "$BUDGET" ] && ! printf '%s' "$BUDGET" | grep -Eq '^[0-9]+([.][0-9]{1,6})?$'; then
+  echo "max_budget_usd must be a number of US dollars with at most six decimals, got: $BUDGET" >&2
   exit 2
 fi
 
@@ -47,7 +49,7 @@ STEPS=$(printf '%s' "$CATALOG" | jq -c '
 # The cheapest verifier, or none.
 VERIFY=$(printf '%s' "$CATALOG" | jq -c '
   [ .result.entries[] | select(.operation == "email.verify" and .platform_key) ]
-  | sort_by(.price_expected) | first
+  | sort_by(.price_usd_expected) | first
   | if . == null then null else { tool_sid: ("in:" + .provider + ".email.verify"), params: {} } end')
 if [ "$(printf '%s' "$STEPS" | jq 'length')" -lt 2 ]; then
   echo "the provider catalog lists no email finder right now" >&2
@@ -82,7 +84,7 @@ FIELD=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/playt
     "auto_run": false,
     "run_condition": null,
     "nl_condition": null,
-    "daily_credit_limit": null,
+    "daily_limit_usd": null,
     "preset_sid": null
   },
   "add_to_default_view": true
@@ -100,7 +102,7 @@ printf '%s' "$FIELD" | jq -c '{ field: .item.sid, name: .item.name, already_exis
 echo "--- 4. the estimate: what the run would cost, over its rows and its cells" >&2
 # rows is the run's scope below, and cells the run's params.cells: the
 # estimate prices the cells of the view that have not run yet.
-ESTIMATE=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/playtable-fields/estimate-credits" \
+ESTIMATE=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/playtable-fields/estimate-cost" \
   -H "Authorization: Bearer $GETSALES_API_KEY" \
   -H "Content-Type: application/json" \
   --data-binary @- <<JSON
@@ -112,11 +114,11 @@ ESTIMATE=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/pl
 }
 JSON
 )
-printf '%s' "$ESTIMATE" | jq -c '.result | { rows_to_run: .actions[0].rows, rows_matched: .basis.rows.matched, min, expected, max, currency }'
-ESTIMATE_MAX=$(printf '%s' "$ESTIMATE" | jq -r '.result.max')
+printf '%s' "$ESTIMATE" | jq -c '.result | { rows_to_run: .actions[0].rows, rows_matched: .basis.rows.matched, min_usd, expected_usd, max_usd }'
+ESTIMATE_MAX=$(printf '%s' "$ESTIMATE" | jq -r '.result.max_usd')
 
 if [ -z "$BUDGET" ]; then
-  echo "Nothing ran. To run it, pass a budget in credits, set from the estimate's max:" >&2
+  echo "Nothing ran. To run it, pass a budget in US dollars, set from the estimate's max_usd:" >&2
   echo "  $0 $PLAYTABLE_SID $ESTIMATE_MAX" >&2
   exit 0
 fi
@@ -124,7 +126,7 @@ if awk -v b="$BUDGET" -v m="$ESTIMATE_MAX" 'BEGIN { exit !(b < m) }'; then
   echo "note: a budget under the estimate's max ($ESTIMATE_MAX) can stop the run before the last row (reason budget_exhausted)" >&2
 fi
 
-echo "--- 5. the run, capped at $BUDGET credits" >&2
+echo "--- 5. the run, capped at $BUDGET US dollars" >&2
 RUN=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/playtable-runs" \
   -H "Authorization: Bearer $GETSALES_API_KEY" \
   -H "Content-Type: application/json" \
@@ -136,7 +138,7 @@ RUN=$(curl -sS --fail-with-body -X POST "$GETSALES_API/playtables/v1/api/playtab
   "field_sids": ["$FIELD_SID"],
   "scope": { "view_sid": "$VIEW_SID" },
   "params": { "cells": "not_run" },
-  "max_budget": $BUDGET
+  "max_budget_usd": $BUDGET
 }
 JSON
 )
@@ -147,7 +149,7 @@ echo "--- 6. progress, every 5 seconds until it ends" >&2
 while true; do
   PROGRESS=$(curl -sS --fail-with-body --globoff -X GET "$GETSALES_API/playtables/v1/api/playtable-runs/$RUN_SID?include[]=progress" \
     -H "Authorization: Bearer $GETSALES_API_KEY")
-  printf '%s' "$PROGRESS" | jq -c '.included.progress | { state, processed_jobs, total_jobs, failed_jobs, spent_credits }'
+  printf '%s' "$PROGRESS" | jq -c '.included.progress | { state, processed_jobs, total_jobs, failed_jobs, spent_usd }'
   STATE=$(printf '%s' "$PROGRESS" | jq -r '.included.progress.state')
   if [ "$STATE" = "finished" ] || [ "$STATE" = "cancelled" ]; then
     break

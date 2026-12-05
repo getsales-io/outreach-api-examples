@@ -29,7 +29,7 @@ const RECEIVER_CAP = 1024 * 1024;
 /** Everything the examples are allowed to call. Nothing here sends on a channel. */
 const ALLOWED = new Set([
   "search_playtables", "create_playtable", "get_playtable", "create_person", "search_people", "search_companies",
-  "list_provider_catalog", "create_playtable_field", "estimate_credits", "create_playtable_run", "get_playtable_run",
+  "list_provider_catalog", "create_playtable_field", "estimate_cost", "create_playtable_run", "get_playtable_run",
   "search_workflows", "add_workflow_people", "search_sender_profiles", "create_webhook", "test_webhook", "search_messages",
   "get_conversation", "search_team_members", "create_task",
 ]);
@@ -134,7 +134,7 @@ const CASES: Case[] = [
   },
   {
     name: "06 waterfall column, estimate only", file: "06-waterfall-enrichment", args: [SIDS.table],
-    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_credits"],
+    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_cost"],
     check: (o) => {
       const payload = bodyOf(o, "create_playtable_field").payload;
       // the row's own address, then the two finders that have a platform key, in catalog order
@@ -145,21 +145,23 @@ const CASES: Case[] = [
       ]);
       assert.deepEqual(payload.verify, { tool_sid: "in:emaillistverify.email.verify", params: {} });
       assert.equal(bodyOf(o, "create_playtable_field").config.auto_run, false);
-      assert.deepEqual(bodyOf(o, "estimate_credits"), {
+      assert.equal(bodyOf(o, "create_playtable_field").config.daily_limit_usd, null);
+      assert.deepEqual(bodyOf(o, "estimate_cost"), {
         rows: { view_sid: SIDS.peopleView },
         actions: [{ type: "column", field_sid: SIDS.field, cells: "not_run" }],
       });
-      // The budget it suggests is the estimate's max (45.6), never expected (18.4).
-      assert.match(o.stdout + o.stderr, new RegExp(`${SIDS.table} 45\\.6\\n`));
+      // The budget it suggests is the estimate's max_usd (2.28), never expected_usd (0.92).
+      assert.match(o.stdout + o.stderr, new RegExp(`${SIDS.table} 2\\.28\\n`));
     },
   },
   {
-    name: "06 waterfall column, run with a budget", file: "06-waterfall-enrichment", args: [SIDS.table, "50"],
-    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_credits", "create_playtable_run", "get_playtable_run"],
+    name: "06 waterfall column, run with a budget in US dollars", file: "06-waterfall-enrichment", args: [SIDS.table, "2.5"],
+    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_cost", "create_playtable_run", "get_playtable_run"],
     check: (o) => {
       const run = bodyOf(o, "create_playtable_run");
-      const estimate = bodyOf(o, "estimate_credits");
-      assert.equal(run.max_budget, 50);
+      const estimate = bodyOf(o, "estimate_cost");
+      assert.equal(run.max_budget_usd, 2.5);
+      assert.equal(run.max_budget, undefined, "the retired key is never sent: the API refuses it");
       assert.equal(run.type, "enrich");
       assert.deepEqual(run.field_sids, [SIDS.field]);
       // The estimate priced the rows and the cells this run takes.
@@ -170,11 +172,11 @@ const CASES: Case[] = [
     },
   },
   {
-    name: "06 a budget over expected but under max gets a warning", file: "06-waterfall-enrichment", args: [SIDS.table, "30"],
-    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_credits", "create_playtable_run", "get_playtable_run"],
+    name: "06 a budget over expected but under max gets a warning", file: "06-waterfall-enrichment", args: [SIDS.table, "1.5"],
+    expect: ["list_provider_catalog", "get_playtable", "create_playtable_field", "estimate_cost", "create_playtable_run", "get_playtable_run"],
     check: (o) => {
-      assert.equal(bodyOf(o, "create_playtable_run").max_budget, 30);
-      assert.match(o.stdout + o.stderr, /under the estimate's max \(45\.6\).*budget_exhausted/);
+      assert.equal(bodyOf(o, "create_playtable_run").max_budget_usd, 1.5);
+      assert.match(o.stdout + o.stderr, /under the estimate's max \(2\.28\).*budget_exhausted/);
     },
   },
   { name: "07 list workflows", file: "07-list-workflows", args: [], expect: ["search_workflows"] },
